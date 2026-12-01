@@ -1,113 +1,138 @@
 # Infraestructura de producción en un VPS
 
-Administración de punta a punta de un servidor VPS en producción que hostea las automatizaciones, bases de datos e integraciones de una agencia de marketing. Opera con usuarios y tráfico reales de forma continua desde marzo de 2026, con un solo administrador.
+Administración de punta a punta del servidor que sostiene las automatizaciones, bases de datos e integraciones de **Berta**, una agencia de marketing de Leones, Córdoba, con unos 30 clientes activos. Está en producción desde **marzo de 2026**, con tráfico y usuarios reales.
 
-| Dato | Valor |
-|------|-------|
-| En producción desde | marzo de 2026 |
-| Uptime continuo | más de 100 días (a octubre de 2026) |
-| Workflows de n8n activos | 18 |
-| Recursos | 4 vCPU, 8 GB RAM, 145 GB de disco (~40% en uso) |
-| Sistema operativo | Ubuntu 24.04 LTS |
+> **Mi rol:** soy el único administrador. Despliegue de servicios, backups, seguridad, resolución de incidentes y documentación.
+
+| | |
+|---|---|
+| **Proveedor** | Contabo (VPS) |
+| **Sistema operativo** | Ubuntu 24.04 LTS |
+| **Recursos** | 4 vCPU · 7,8 GB RAM + 4 GB swap · 145 GB de disco (35 % en uso) |
+| **Contenedores** | Docker (modo Swarm), gestionado con EasyPanel |
+| **Servicios principales** | n8n 2.11 · Supabase self-hosted (PostgreSQL 15) · Traefik 3.6 |
+| **Workflows de n8n activos** | 18 |
+| **Backups** | Diarios, verificados y cifrados, a Backblaze B2 |
+| **Última auditoría** | 30/11/2026 ([informe](docs/mantenimiento/2026-11-auditoria-y-endurecimiento.md)) |
+
+---
 
 ## Arquitectura
 
 ```mermaid
 flowchart LR
-    subgraph VPS["VPS · Docker · EasyPanel"]
-        RP["Reverse proxy + TLS<br/>(Traefik / Let's Encrypt)"]
-        N8N["n8n<br/>automatizaciones"]
-        PG["PostgreSQL<br/>(datos de n8n)"]
-        REDIS["Redis<br/>(cola de n8n)"]
-        SUPA["Supabase self-hosted<br/>(backend de métricas)"]
+    U(("Internet")) -->|"22 · 80 · 443"| FW
+
+    subgraph VPS["VPS · Ubuntu 24.04 · Docker Swarm"]
+        FW["UFW + DOCKER-USER<br/>firewall"]
+        RP["Traefik<br/>reverse proxy + TLS"]
+        EP["EasyPanel<br/>gestión"]
+        N8N["n8n<br/>(SQLite)"]
+        subgraph SUPA["Supabase self-hosted"]
+            KONG["Kong<br/>API gateway"]
+            DB[("PostgreSQL 15")]
+            REST["PostgREST · Auth<br/>Realtime · Storage"]
+        end
+        ND["Netdata<br/>(solo localhost)"]
+        FW --> RP
         RP --> N8N
-        RP --> SUPA
-        N8N --> PG
-        N8N --> REDIS
-        N8N --> SUPA
+        RP --> KONG
+        RP --> EP
+        KONG --> REST --> DB
+        N8N --> KONG
     end
-    N8N --> YC["WhatsApp Business API<br/>(YCloud)"]
-    N8N --> ZOHO["Zoho Books API"]
-    N8N --> META["Meta Graph API"]
-    N8N --> GOOG["Google Workspace APIs"]
-    PG -->|backup diario| B2["Backblaze B2<br/>(storage externo)"]
-    SUPA -->|backup diario| B2
+
+    N8N -->|API| YC["WhatsApp Business API<br/>(YCloud)"]
+    N8N -->|API| ZOHO["Zoho Books"]
+    N8N -->|API| META["Meta Graph API"]
+    N8N -->|API| GOOG["Google Workspace"]
+    VERCEL["Dashboard web<br/>(Vercel)"] -->|"HTTPS + RLS"| RP
+    DB -.->|"backup cifrado"| B2[("Backblaze B2")]
+    N8N -.->|"backup cifrado"| B2
 ```
 
-## Stack
+**Cómo fluye una petición:** solo están abiertos tres puertos (SSH, HTTP y HTTPS). Todo el tráfico web entra por **Traefik**, que termina TLS y lo enruta al contenedor que corresponde según el dominio. **PostgreSQL no tiene ningún puerto publicado**: solo se llega a él desde la red interna de Docker, a través de Kong y PostgREST, con Row Level Security. El dashboard de métricas, en Vercel, consume esa API.
 
-| Categoría | Tecnología | Rol |
-|-----------|------------|-----|
-| Sistema operativo | Ubuntu 24.04 LTS | Base del servidor |
-| Contenedores | Docker | Aislamiento y despliegue de cada servicio |
-| Orquestación | EasyPanel | Despliegues, dominios y reverse proxy |
-| Reverse proxy + TLS | Traefik + Let's Encrypt | HTTPS y certificados automáticos |
-| Automatización | n8n (self-hosted) | Integraciones y lógica de negocio |
-| Bases de datos | PostgreSQL, Supabase | Datos de n8n y backend de aplicaciones |
-| Cola | Redis | Ejecuciones de n8n |
-| Mensajería | WhatsApp Business API (YCloud) | Canal oficial de WhatsApp |
-| Backups | rclone + Backblaze B2 | Respaldo externo |
+| Componente | Imagen | Función |
+|------------|--------|---------|
+| Traefik | `traefik:3.6.7` | Reverse proxy, TLS con Let's Encrypt |
+| EasyPanel | `easypanel/easypanel` | Despliegues, dominios y servicios sobre Docker Swarm |
+| n8n | `n8nio/n8n:2.11.1` | Automatizaciones (datos en SQLite dentro de su volumen) |
+| Supabase | 13 contenedores: `supabase/postgres:15.8`, `kong:2.8`, `postgrest:v14`, `gotrue`, `realtime`, `storage-api`, `studio`, `logflare`, `supavisor`… | Backend de la plataforma de métricas |
+| Netdata | servicio del sistema | Métricas de CPU, memoria, disco y red, solo accesible por túnel SSH |
+
+---
 
 ## Qué corre en el servidor
 
-- [Generación automática de remitos](https://github.com/rami-fresia/automatizacion-remitos) en Zoho Books (~29 por mes).
-- [Cobranza automática por WhatsApp](https://github.com/rami-fresia/automatizacion-cobranzas-whatsapp) (~115 mensajes por mes).
-- [Plataforma de métricas de Instagram](https://github.com/rami-fresia/instagram-metrics) (24 cuentas sincronizadas a diario).
-- Envío mensual de informes de métricas por WhatsApp.
+| Servicio | Para qué |
+|----------|----------|
+| [Generación de remitos](https://github.com/rami-fresia/automatizacion-remitos) | ~29 remitos por mes en Zoho Books, sin carga manual |
+| [Cobranza por WhatsApp](https://github.com/rami-fresia/automatizacion-cobranzas-whatsapp) | ~115 recordatorios por mes con el PDF del remito |
+| [Métricas de Instagram](https://github.com/rami-fresia/instagram-metrics) | 24 cuentas sincronizadas a diario + informe online por cliente |
+| Informes mensuales | Envío del link al informe de cada cliente por WhatsApp |
 
-En conjunto, estas automatizaciones liberan unas 6 horas por mes de trabajo administrativo.
+En conjunto, estas automatizaciones liberan unas **6 horas por mes** de trabajo administrativo.
 
-## Backups
+---
 
-| Qué | Frecuencia | Destino |
-|-----|-----------|---------|
-| PostgreSQL de n8n (workflows, credenciales, historial) | Diario, 02:00 | Backblaze B2 |
-| Supabase de métricas (`pg_dumpall`) | Diario, 03:00 | Disco local (7 días) + Backblaze B2 |
-| Base del CRM comercial (export JSON/CSV) | Diario, 04:30 y 05:00 | Disco local + Backblaze B2 |
+## Documentación
 
-- **Fuera del servidor:** el destino es un proveedor distinto del hosting, así un respaldo sobrevive a la pérdida total del VPS.
-- **Verificación:** el script valida que el dump esté completo antes de subirlo, y la subida se controla con `rclone check`.
-- **Mínimo privilegio:** las credenciales de backup solo tienen acceso a un bucket privado.
-- **Restore probado** para la base del CRM.
+| Documento | Contenido |
+|-----------|-----------|
+| [Backups](docs/backups.md) | Qué se respalda, cómo se verifica, cómo se cifra y cómo se restaura |
+| [Seguridad](docs/seguridad.md) | Medidas implementadas (con el comando para verificar cada una), riesgos aceptados y pendientes |
+| [Runbook](docs/runbook.md) | Chequeos de salud y qué hacer ante cada tipo de falla |
+| [Scripts](scripts/) | Scripts de backup comentados línea por línea |
 
-## Seguridad
+### Incidentes resueltos
 
-Implementado:
+Cada informe cuenta qué pasó, cómo lo diagnostiqué, cómo lo resolví y qué cambié después.
 
-- TLS en todos los servicios expuestos.
-- Firewall UFW activo.
-- Backups externos en un bucket privado con credenciales restringidas.
-- 2FA en el panel del proveedor de hosting.
-- Credenciales centralizadas en un gestor de contraseñas; nunca en repositorios.
-- Supabase con secreto JWT propio rotado y Row Level Security en todas las tablas (ver [instagram-metrics](https://github.com/rami-fresia/instagram-metrics)).
-- Error Workflows que avisan por mail, independientes del canal de WhatsApp.
+| Fecha | Incidente | Severidad |
+|-------|-----------|-----------|
+| Jul 2026 | [Caída total por presión de memoria](docs/incidentes/2026-07-caida-por-memoria.md): OOM, recuperación de PostgreSQL por WAL sin pérdida de datos, orden de arranque de Supabase | Alta |
+| Ago 2026 | [Número de WhatsApp restringido](docs/incidentes/2026-08-whatsapp-numero-restringido.md): migración de una integración no oficial a la API oficial | Media |
+| Oct 2026 | [Sin acceso al panel por falla de 2FA](docs/incidentes/2026-10-bloqueo-acceso-panel.md): recuperación por SSH sin cortar el servicio | Baja |
 
-En curso:
+### Mantenimiento
 
-- Hardening de SSH: autenticación solo por clave y sin login de root.
-- fail2ban contra fuerza bruta.
-- Auditoría periódica con Lynis.
-- Monitoreo de disponibilidad externo con alertas.
+| Fecha | Tarea |
+|-------|-------|
+| Nov 2026 | [Baja de una instalación de Supabase abandonada](docs/mantenimiento/2026-11-baja-crm-abandonado.md) |
+| Nov 2026 | [Auditoría de seguridad y endurecimiento](docs/mantenimiento/2026-11-auditoria-y-endurecimiento.md): verificación del firewall frente a Docker, baja de servicios sin uso (uno con acceso web público a una base) y cifrado de los backups |
 
-## Incidentes resueltos
-
-- **Caída total por presión de memoria:** diagnóstico del consumo por contenedor y restauración del servicio.
-- **Fallos recurrentes de DNS:** identificación de la causa y corrección.
-- **Número de WhatsApp restringido:** la integración no oficial (Evolution API) disparó una restricción por mensajería masiva. Diagnóstico con el estado real de entrega de cada mensaje y migración a la API oficial con plantillas aprobadas por Meta. Detalle en [automatizacion-cobranzas-whatsapp](https://github.com/rami-fresia/automatizacion-cobranzas-whatsapp).
-
-## Mantenimiento
-
-- Limpieza programada de logs de Docker cada 6 horas para que no llenen el disco.
-- Monitoreo de CPU, memoria, disco y red desde EasyPanel.
-- Revisión periódica del estado de los workflows y de las ejecuciones fallidas.
+---
 
 ## Decisiones técnicas
 
-- **Self-hosted en lugar de SaaS:** un VPS de costo fijo sale bastante menos que n8n Cloud, que cobra por volumen de ejecuciones, y da control total sobre los datos.
-- **EasyPanel en lugar de Docker Compose a mano:** despliegues desde plantillas, SSL y dominios automáticos, menos configuración que mantener para un solo administrador.
-- **API oficial de WhatsApp en lugar de integraciones no oficiales:** estabilidad y cumplimiento de las políticas de Meta, a cambio de un costo por mensaje bajo (~USD 4 por mes).
-- **Backups en otro proveedor:** un backup en el mismo servidor no protege contra la pérdida del servidor.
+| Decisión | Alternativa descartada | Por qué |
+|----------|------------------------|---------|
+| **Self-hosted en un VPS** | n8n Cloud y Supabase Cloud | Costo fijo en lugar de cobro por ejecución, y control total sobre los datos de los clientes |
+| **EasyPanel** | Docker Compose a mano | Despliegues desde plantillas, dominios y SSL automáticos: menos configuración que mantener para un solo administrador |
+| **Backups cifrados en otro proveedor** | Copias en el mismo VPS / sin cifrar | Un backup en el mismo servidor no sobrevive a su pérdida, y uno sin cifrar expone los datos si se filtra el acceso al bucket |
+| **Scripts propios de backup** | Backup integrado del panel | Verificación explícita de cada paso (integridad, contenido, copia remota) y control total de qué se respalda |
+| **API oficial de WhatsApp (YCloud)** | Evolution API (no oficial) | La no oficial hizo que restringieran el número. La oficial cuesta ~USD 4 por mes y cumple las políticas de Meta |
+| **Alertas por mail** | Alertas por WhatsApp | Si falla el canal de WhatsApp, una alerta por WhatsApp no llega nunca |
+
+---
+
+## Próximos pasos
+
+- [x] Firewall verificado frente a Docker (`DOCKER-USER`)
+- [x] SSH solo con clave + fail2ban + parches automáticos
+- [x] Baja de servicios sin uso
+- [x] Backups cifrados del lado del cliente
+- [ ] Monitoreo externo con alertas desde mi [homelab](https://github.com/rami-fresia/homelab) (Uptime Kuma)
+- [ ] Alertas de backup fallido
+- [ ] Prueba de restore desde el remoto cifrado
+- [ ] Usuario con `sudo` en lugar de root
+- [ ] Auditoría con Lynis
+
+Detalle y prioridades en [seguridad.md](docs/seguridad.md#pendiente).
+
+---
 
 ## Sobre este repositorio
 
-Documenta infraestructura real con fines de portfolio. No contiene IPs, dominios, puertos, credenciales ni datos de clientes.
+Documenta infraestructura real con fines de portfolio. **No contiene IPs, dominios, credenciales ni datos de clientes.** Los comandos usan marcadores como `<contenedor>` o `<bucket>` en lugar de los valores reales.
