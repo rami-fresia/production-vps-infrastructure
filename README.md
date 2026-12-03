@@ -1,6 +1,6 @@
 # Infraestructura de producción en un VPS
 
-Administración de punta a punta del servidor que sostiene las automatizaciones, bases de datos e integraciones de **Berta**, una agencia de marketing de Leones, Córdoba, con unos 30 clientes activos. Está en producción desde **marzo de 2026**, con tráfico y usuarios reales.
+Administración de punta a punta del servidor que sostiene las automatizaciones, bases de datos e integraciones de **una agencia de marketing de Córdoba, Argentina**, con unos 30 clientes activos. Está en producción desde **marzo de 2026**, con tráfico y usuarios reales.
 
 > **Mi rol:** soy el único administrador. Despliegue de servicios, backups, seguridad, resolución de incidentes y documentación.
 

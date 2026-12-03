@@ -24,7 +24,7 @@
 set -euo pipefail
 
 DATE=$(date +%Y%m%d)
-SRC="/var/lib/docker/volumes/berta_n8n_data/_data"   # volumen de datos de n8n
+SRC="/var/lib/docker/volumes/<proyecto>_n8n_data/_data"   # volumen de datos de n8n
 BACKUPS_DIR="/root/backups_n8n"
 WORK="$BACKUPS_DIR/tmp_$DATE"                          # carpeta temporal de trabajo
 ARCHIVE="$BACKUPS_DIR/n8n_$DATE.tar.gz"

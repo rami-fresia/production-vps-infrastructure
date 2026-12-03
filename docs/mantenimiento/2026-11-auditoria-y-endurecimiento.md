@@ -60,7 +60,7 @@ docker exec <redis> sh -c 'cat /proc/net/tcp /proc/net/tcp6' | awk '$2 ~ /:18EB$
 **Acciones:**
 - `evolution-api-redis` (resto de una integración ya dada de baja): eliminado.
 - `postgres` y `redis`: **detenidos, no eliminados**. Quedan apagados unos días antes de borrarlos, por si algo dependía de ellos.
-- `pgweb`: llevado a 0 réplicas (`docker service scale berta_postgres_pgweb=0`), con lo que se cierra el acceso web público a la base.
+- `pgweb`: llevado a 0 réplicas (`docker service scale <proyecto>_postgres_pgweb=0`), con lo que se cierra el acceso web público a la base.
 - Tres credenciales sin uso eliminadas de n8n.
 
 ### Backups sin cifrar

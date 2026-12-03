@@ -71,7 +71,7 @@ b2crypt  (tipo crypt)  ──>  backblaze:<bucket>/cifrado  (tipo b2)
 ```bash
 # Lo que ve rclone a través del cifrado:
 rclone ls b2crypt:supabase-auto/
-#   1990000 berta_20261130.sql.gz
+#   1990000 supabase_20261130.sql.gz
 
 # Lo que hay realmente en Backblaze:
 rclone ls backblaze:<bucket>/cifrado/
@@ -93,10 +93,10 @@ Antes de noviembre de 2026 los backups subían sin cifrar; ver [la auditoría](m
 
 ```bash
 # 1. Bajar el backup (rclone lo descifra al bajarlo)
-rclone copy b2crypt:supabase-auto/berta_<fecha>.sql.gz /tmp/restore/
+rclone copy b2crypt:supabase-auto/supabase_<fecha>.sql.gz /tmp/restore/
 
 # 2. Restaurar, idealmente primero en una instancia de prueba
-gunzip -c /tmp/restore/berta_<fecha>.sql.gz | docker exec -i <contenedor-db> psql -U postgres
+gunzip -c /tmp/restore/supabase_<fecha>.sql.gz | docker exec -i <contenedor-db> psql -U postgres
 
 # 3. Verificar: contar filas de las tablas principales
 docker exec -it <contenedor-db> psql -U postgres -d postgres -c "SELECT count(*) FROM <tabla>;"

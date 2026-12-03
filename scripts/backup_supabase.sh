@@ -19,7 +19,7 @@ set -o pipefail
 
 DATE=$(date +%Y%m%d)
 BACKUPS_DIR="/root/backups_supabase"
-FILE="$BACKUPS_DIR/berta_$DATE.sql.gz"
+FILE="$BACKUPS_DIR/supabase_$DATE.sql.gz"
 REMOTE="b2crypt:supabase-auto/"   # remoto rclone crypt: cifra antes de subir
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $1"; }
@@ -30,7 +30,7 @@ log "inicio"
 # 1. Exportar y comprimir -----------------------------------------------------
 # pg_dumpall corre DENTRO del contenedor de Postgres de Supabase e incluye
 # todas las bases, roles y permisos (no solo una base como pg_dump).
-if ! docker exec berta_supabase-db-1 pg_dumpall -U postgres | gzip > "$FILE"; then
+if ! docker exec <proyecto>_supabase-db-1 pg_dumpall -U postgres | gzip > "$FILE"; then
   log "ERROR: fallo la exportacion"; exit 1
 fi
 
